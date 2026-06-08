@@ -1,0 +1,4 @@
+case_id,url,actual_status,result,remark,expected_status
+1,https://jsonplaceholder.typicode.com/posts/1,,FAIL,"请求异常：HTTPSConnectionPool(host='jsonplaceholder.typicode.com', port=443): Read timed out. (read timeout=10)",200
+2,https://jsonplaceholder.typicode.com/posts/2,,FAIL,"请求异常：HTTPSConnectionPool(host='jsonplaceholder.typicode.com', port=443): Read timed out. (read timeout=10)",200
+3,https://jsonplaceholder.typicode.com/posts/3,404,FAIL,状态码不一致：404,200
