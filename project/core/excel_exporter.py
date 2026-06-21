@@ -226,6 +226,7 @@ def export_full_workbook(
     if retrieved_library_cases is None:
         retrieved_library_cases = infer_retrieved_library_rows(test_cases, library=library)
     df_ret = pd.DataFrame(retrieved_library_cases)
+    df_rev = pd.DataFrame(review_results_rows(reviews))
     df_trace = pd.DataFrame(build_requirement_trace_matrix(requirements, test_cases))
     df_cov = pd.DataFrame(build_six_quality_coverage_matrix(requirements, test_cases))
     df_ph = pd.DataFrame(build_placeholder_rows(test_cases))

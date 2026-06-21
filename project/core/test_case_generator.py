@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.case_library import CaseLibraryManager
 from core.ollama_client import OllamaClient
+from core.standard_kb import standard_reference_for_prompt
 from core.test_method_matcher import format_methods_for_prompt, match_test_methods
 from models.schemas import LibraryCaseItem, RequirementItem, TestCaseItem
 from prompts.test_case_generation_prompt import build_test_case_generation_prompt
@@ -21,6 +22,29 @@ def _extract_threshold_hints(text: str) -> str:
     return "；".join(parts[:8])
 
 
+def _infer_case_type(text: str) -> str:
+    """Infer normal/boundary/exception scenario label from requirement text."""
+    s = text or ""
+    if any(k in s for k in ("边界", "上限", "下限", "最大", "最小", "范围")):
+        return "边界_需求边界"
+    if any(k in s for k in ("异常", "无效", "错误", "失败", "非法", "超时", "为空", "不得")):
+        return "异常_约束违反"
+    return "正常_需求符合"
+
+
+def _compact_module_name(req: RequirementItem) -> str:
+    """Pick a readable module name for case_name."""
+    source = req.test_object or req.scenario_name or "被测系统"
+    return re.split(r"[，,、\s/]+", source.strip())[0] or "被测系统"
+
+
+def _module_code(req: RequirementItem) -> str:
+    """Return a stable ASCII module code for case_id."""
+    source = req.test_object or req.scenario_name or "SYS"
+    letters = "".join(re.findall(r"[A-Za-z]", source)).upper()
+    return (letters[:6] or "SYS")
+
+
 def _rule_based_test_case(
     req: RequirementItem,
     six_categories: List[str],
@@ -30,19 +54,26 @@ def _rule_based_test_case(
 ) -> TestCaseItem:
     """Ollama 不可用时的规则模板用例。"""
     rid = req.requirement_id or "REQ-000"
-    cid = f"TC-{rid.replace('REQ-', '') or '000'}-{case_seq:02d}"
+    module_name = _compact_module_name(req)
+    module_code = _module_code(req)
+    case_type = _infer_case_type(req.requirement_text)
+    cid = f"TC-{module_code}-{case_seq:04d}"
+    case_name = f"{module_name}-需求验证-{case_type}-{case_seq:03d}"
     meth_str = "、".join(methods) if methods else "功能验证测试"
     six_str = "、".join(six_categories) if six_categories else "可靠性"
     lib_ids = [s[0].case_id for s in similar[:5]]
 
     steps = [
-        "准备符合测试环境与初始条件的被测系统及配套工具、记录表格。",
-        "依据“{}”配置输入与场景条件，执行推荐测试方法“{}”中的核心操作。".format(
-            req.requirement_text[:120] if req.requirement_text else "需求",
-            meth_str,
-        ),
-        "记录现象、日志与监测数据，对照预期结果与通过准则进行判定。",
-        "恢复环境，归档测试记录与附件。",
+        "确认被测软件已部署至约定测试环境，测试数据已按先决条件初始化。",
+        "在被测系统对应功能入口配置本用例测试输入，并触发与需求相关的功能操作。",
+        "记录界面显示、日志、接口返回或监测数据等可观察证据。",
+        "将实测证据与本用例预期结果、通过准则逐项比对并填写测试结果。",
+    ]
+    expected_results = [
+        "测试环境、软件版本、测试数据和记录表单均处于可执行状态。",
+        "系统进入需求对应的处理流程，未出现无关异常中断。",
+        "形成可追溯的截图、日志、接口返回或监测数据记录。",
+        "测试结论可根据通过准则判定为通过或不通过。",
     ]
 
     thresh = _extract_threshold_hints(req.requirement_text)
@@ -70,8 +101,22 @@ def _rule_based_test_case(
 
     return TestCaseItem(
         case_id=cid,
+        case_name=case_name,
         requirement_id=rid,
         requirement_text=req.requirement_text,
+        requirement_tracking=rid,
+        prerequisites=(
+            "测试环境已按测试大纲完成校验；被测软件版本、测试账号/数据、"
+            "配套工具和记录表单已准备完成。"
+        ),
+        test_input=(
+            "按需求文档提供的输入数据执行；若需求未给出具体取值，"
+            "需在正式执行前由测试大纲或需求澄清记录确定。"
+        ),
+        assumptions_and_constraints=(
+            "假设：测试环境和外部接口处于可用状态。约束：不编造需求未给出的阈值、"
+            "字段长度或业务取值，缺失信息需经需求澄清后补充。"
+        ),
         test_object=req.test_object or "被测系统",
         scenario_name=req.scenario_name,
         scenario_environment=req.scenario_environment,
@@ -87,6 +132,7 @@ def _rule_based_test_case(
         test_condition=req.initial_condition or "按测试大纲规定的正常/约定条件",
         test_environment=req.scenario_environment or "实验室或现场约定环境",
         test_steps=steps,
+        expected_results=expected_results,
         expected_result="系统行为与需求描述一致，可观测证据完整，无未处理的异常状态。",
         pass_criteria=pass_criteria,
         record_items=record_items,
@@ -199,6 +245,7 @@ class TestCaseGenerator:
         reference_standards: str = "GJB/Z 141、GJB 438C、GJB 5000B、GJB 9001C",
         template_type: str = "测试用例",
         global_scenario: str = "",
+        writing_standard: str = "",
     ) -> TestCaseItem:
         """
         生成单条测试用例。
@@ -226,6 +273,9 @@ class TestCaseGenerator:
 
         similar_text = format_similar_cases_for_prompt(similar)
         six_str = "、".join(six_categories)
+        standard_text = writing_standard or standard_reference_for_prompt(
+            " ".join([req.requirement_text or "", req.test_object or "", six_str, "测试用例 名称 编号 步骤 预期结果"])
+        )
 
         if use_ollama and self.ollama and self.ollama.check_connection():
             if global_scenario:
@@ -246,6 +296,7 @@ class TestCaseGenerator:
                 test_method=format_methods_for_prompt(methods),
                 similar_cases=similar_text,
                 reference_standards=reference_standards,
+                writing_standard=standard_text,
             )
             print(user_p)
             sys_p = "你只输出合法 JSON 对象，键名必须与用户要求一致。"
@@ -254,7 +305,11 @@ class TestCaseGenerator:
             if isinstance(parsed, dict) and parsed:
                 tc = _dict_to_test_case(parsed, req)
                 if not tc.case_id:
-                    tc.case_id = f"TC-{req.requirement_id.replace('REQ-', '') or '000'}-{case_seq:02d}"
+                    tc.case_id = f"TC-{_module_code(req)}-{case_seq:04d}"
+                if not tc.case_name:
+                    tc.case_name = f"{_compact_module_name(req)}-需求验证-{_infer_case_type(req.requirement_text)}-{case_seq:03d}"
+                if not tc.requirement_tracking:
+                    tc.requirement_tracking = req.requirement_id
                 if not tc.related_library_cases:
                     tc.related_library_cases = [s[0].case_id for s in similar[:5]]
                 return tc

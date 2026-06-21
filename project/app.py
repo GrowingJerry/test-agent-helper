@@ -35,10 +35,9 @@ from core.excel_exporter import (
     export_trace_matrix_only,
 )
 from core.requirement_parser import (
-    parse_excel_requirements,
     parse_plain_text,
-    parse_txt_file,
 )
+from core.document_parser import parse_requirement_file
 from core.scenario_parser import (
     bind_scenario_to_requirement,
     parse_scenarios_excel,
@@ -46,6 +45,7 @@ from core.scenario_parser import (
     scenario_to_requirement_like,
 )
 from core.six_quality_classifier import RULE_KEYWORDS, classify_requirement
+from core.standard_kb import STANDARD_DOCX, standard_full_reference
 from core.test_case_generator import TestCaseGenerator
 from core.test_case_reviewer import apply_review_to_case, review_test_case
 from core.test_method_matcher import match_test_methods
@@ -147,7 +147,11 @@ def main() -> None:
             raw_text = st.text_area("粘贴多条需求（每行一条）", height=200)
             test_object_default = st.text_input("默认测试对象（可选）", value="被测系统")
         with col2:
-            f = st.file_uploader("上传 txt 或 xlsx", type=["txt", "xlsx"])
+            f = st.file_uploader("上传需求文档 txt / xlsx / docx / doc", type=["txt", "xlsx", "docx", "doc"])
+            with st.expander("当前测试用例书写标准来源", expanded=False):
+                standard_text = standard_full_reference()
+                st.caption("来源：{}；已加载 {} 字。生成与审查将按该标准全文/相关章节作为依据。".format(STANDARD_DOCX, len(standard_text)))
+                st.text(standard_text[:4000])
             if st.button("从文本解析需求"):
                 items = parse_plain_text(raw_text, test_object=test_object_default)
                 st.session_state.requirements = [_req_to_state(x) for x in items]
@@ -157,10 +161,7 @@ def main() -> None:
                 save_dir.mkdir(parents=True, exist_ok=True)
                 p = save_dir / f.name
                 p.write_bytes(f.getvalue())
-                if f.name.lower().endswith(".txt"):
-                    items = parse_txt_file(p, test_object=test_object_default)
-                else:
-                    items = parse_excel_requirements(p)
+                items = parse_requirement_file(p, test_object=test_object_default)
                 if st.button("从上传文件导入需求"):
                     st.session_state.requirements = [_req_to_state(x) for x in items]
                     st.success("已导入 {} 条".format(len(items)))

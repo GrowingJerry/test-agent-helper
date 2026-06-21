@@ -12,6 +12,7 @@ def build_test_case_generation_prompt(
     similar_cases: str = "",
     project_overview: str = "",
     reference_standards: str = "GJB/Z 141、GJB 438C、GJB 5000B、GJB 9001C",
+    writing_standard: str = "",
 ) -> str:
     """组装发给模型的用户提示词。"""
     return f"""你是一名军用软件与装备测试文档编制专家，也是一名测试开发工程师。
@@ -37,6 +38,18 @@ def build_test_case_generation_prompt(
 推荐测试方法：{test_method}
 相似历史用例：{similar_cases}
 参考标准：{reference_standards}
+测试用例书写标准全文/相关章节参考：
+{writing_standard}
+
+生成时必须满足以下标准化要求：
+- case_name 按 [被测模块]-[功能点]-[测试场景类型]-[序号] 命名。
+- case_id 使用唯一编号，优先使用 TC-[模块缩写]-[四位数字序号]。
+- requirement_tracking 必须填写需求追踪关系。
+- prerequisites 必须包含环境、版本、测试数据或初始化状态。
+- test_input 必须给出具体输入值；需求未给出阈值时不要编造阈值，应在 assumptions_and_constraints 说明。
+- test_steps 必须一步一动作，expected_results 必须与步骤逐条对应。
+- expected_results 和 pass_criteria 必须具体、可观察、可判定；性能类必须量化。
+- 正常、边界、异常场景不得混在同一个测试用例中。
 
 请生成 JSON 字段（全部为字符串或字符串数组，其中 test_steps、expected_results、record_items、related_library_cases 为字符串数组）：
 case_name
