@@ -51,6 +51,18 @@ from core.test_case_reviewer import apply_review_to_case, review_test_case
 from core.test_method_matcher import match_test_methods
 from models.schemas import RequirementItem, ReviewResult, ScenarioItem, TestCaseItem
 from core.ollama_client import OllamaClient
+from core.project_manager import ProjectManager
+from ui.project_pages import (
+    ensure_current_project,
+    render_document_upload_page,
+    render_kb_search_page,
+    render_project_case_generation_page,
+    render_project_document_export_page,
+    render_profile_page,
+    render_project_center,
+    render_project_selector,
+    render_requirements_page,
+)
 
 
 def _req_from_state(d: Dict[str, Any]) -> RequirementItem:
@@ -75,6 +87,8 @@ def main() -> None:
 
 
     # session 初始化
+    project_mgr = ProjectManager()
+
     if "requirements" not in st.session_state:
         st.session_state.requirements = []  # type: List[Dict]
     if "scenarios" not in st.session_state:
@@ -87,6 +101,9 @@ def main() -> None:
         st.session_state.reviews = []  # type: List[Dict]
     if "ollama_error" not in st.session_state:
         st.session_state.ollama_error = ""
+    if "current_project_id" not in st.session_state:
+        st.session_state.current_project_id = ""
+        ensure_current_project(project_mgr)
 
     with st.sidebar:
         st.header("系统设置")
@@ -119,6 +136,13 @@ def main() -> None:
         st.divider()
         st.markdown("**路径** 输出目录：`outputs/`")
 
+    with st.sidebar:
+        st.divider()
+        st.header("项目级知识库")
+        render_project_selector(project_mgr)
+
+    current_project_id = st.session_state.get("current_project_id") or None
+
     lib_mgr: Optional[CaseLibraryManager] = None
     if use_library:
         try:
@@ -130,6 +154,13 @@ def main() -> None:
 
     tabs = st.tabs(
         [
+            "项目中心",
+            "上传项目文档",
+            "项目画像",
+            "需求点列表",
+            "项目知识库检索测试",
+            "项目用例生成",
+            "导出测试文档",
             "需求输入",
             "用例库管理",
             "六性与测试方法",
@@ -139,8 +170,37 @@ def main() -> None:
         ]
     )
 
-    # —— 需求输入 ——
     with tabs[0]:
+        render_project_center(project_mgr)
+
+    with tabs[1]:
+        render_document_upload_page(project_mgr, current_project_id)
+
+    with tabs[2]:
+        profile_ollama = OllamaClient(base_url=ollama_url, model=ollama_model) if use_ollama else None
+        render_profile_page(project_mgr, current_project_id, profile_ollama, use_ollama=use_ollama)
+
+    with tabs[3]:
+        render_requirements_page(project_mgr, current_project_id)
+
+    with tabs[4]:
+        render_kb_search_page(project_mgr, current_project_id)
+
+    with tabs[5]:
+        case_ollama = OllamaClient(base_url=ollama_url, model=ollama_model) if use_ollama else None
+        render_project_case_generation_page(
+            project_mgr,
+            current_project_id,
+            case_ollama,
+            lib_mgr if use_library else None,
+            use_ollama=use_ollama,
+        )
+
+    with tabs[6]:
+        render_project_document_export_page(project_mgr, current_project_id)
+
+    # —— 需求输入 ——
+    with tabs[7]:
         st.subheader("需求输入")
         col1, col2 = st.columns(2)
         with col1:
@@ -184,7 +244,7 @@ def main() -> None:
             st.dataframe(df, use_container_width=True)
 
     # —— 用例库 ——
-    with tabs[1]:
+    with tabs[8]:
         st.subheader("本地测试用例库")
         if not use_library or lib_mgr is None:
             st.info("请在侧栏启用用例库并确保初始化成功")
@@ -229,7 +289,7 @@ def main() -> None:
                 st.dataframe(pd.DataFrame(rows), use_container_width=True)
 
     # —— 六性与测试方法 ——
-    with tabs[2]:
+    with tabs[9]:
         st.subheader("六性分类与测试方法匹配")
         if not st.session_state.requirements:
             st.info("请先在“需求输入”中添加需求")
@@ -277,7 +337,7 @@ def main() -> None:
                 st.success("已保存")
 
     # —— 用例生成 ——
-    with tabs[3]:
+    with tabs[10]:
         st.subheader("测试用例生成")
         gen = TestCaseGenerator(ollama=OllamaClient(base_url=ollama_url, model=ollama_model) if use_ollama else None)
         colg1, colg2 = st.columns(2)
@@ -338,7 +398,7 @@ def main() -> None:
             st.dataframe(pd.DataFrame(st.session_state.test_cases), use_container_width=True)
 
     # —— 审查 ——
-    with tabs[4]:
+    with tabs[11]:
         st.subheader("合规审查")
         ollama_rev = OllamaClient(base_url=ollama_url, model=ollama_model) if use_ollama_review else None
         if st.button("审查全部用例"):
@@ -356,7 +416,7 @@ def main() -> None:
             st.dataframe(pd.DataFrame(st.session_state.reviews), use_container_width=True)
 
     # —— Excel 导出 ——
-    with tabs[5]:
+    with tabs[12]:
         st.subheader("Excel 导出")
         reqs = [_req_from_state(x) for x in st.session_state.requirements]
         tcs = [TestCaseItem(**x) for x in st.session_state.test_cases]
